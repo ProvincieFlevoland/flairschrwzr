@@ -68,6 +68,7 @@
         mergeSpellingSuggestionsWithLocalSpaceRules
     } from '$lib/utils/suggestions.js';
     import { stripBlockPlain, stripBlockPlainForTaalreview, stripBlockPlainWithBreaks } from '$lib/utils/blockPlainText.js';
+    import { lengthSignal, withLengthSignal } from '$lib/utils/lengthSignal.js';
     import { notaBlocksToClipboardText } from '$lib/utils/clipboardText.js';
     import {
         isTitleAutoGenEligible,
@@ -622,18 +623,25 @@
         const db = get(dbStore);
         const liveNota = db.notas.find(n => n.id === notaId) || nota;
         const blocks = parseContentToBlocks(content ?? '');
+        const config = (db.configurations || []).find((c) => c.id === (liveNota?.configId || 'conf-gs')) || db.configurations?.[0];
         const next = {};
         for (const block of blocks) {
             if (!block.chapterId) continue;
             const plain = stripBlockPlain(block.content);
             const list = [];
+            // The AI's word-limit remark is replaced by the count of the current text (utils/lengthSignal.js).
+            const guideline = (config?.templateGuidelines || []).find((g) => g.id === block.chapterId);
             list.push(
-                ...feedbackToSuggestions(
-                    parseAgentFeedback(liveNota.chapterFeedbacks?.[block.chapterId]),
-                    block.id,
-                    block.chapterId,
-                    'agent_structuur',
-                    plain
+                ...withLengthSignal(
+                    feedbackToSuggestions(
+                        parseAgentFeedback(liveNota.chapterFeedbacks?.[block.chapterId]),
+                        block.id,
+                        block.chapterId,
+                        'agent_structuur',
+                        plain
+                    ),
+                    guideline,
+                    lengthSignal(stripBlockPlainWithBreaks(block.content), guideline)
                 )
             );
             list.push(

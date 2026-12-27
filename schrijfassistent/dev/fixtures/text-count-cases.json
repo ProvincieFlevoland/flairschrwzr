@@ -22,5 +22,15 @@
     { "name": "titel zonder punt gevolgd door alinea", "text": "Kern van het voorstel\nWij bouwen een garage.", "words": 8, "sentences": [4, 4], "paragraphs": 2 },
     { "name": "lege tekst", "text": "  \n \n", "words": 0, "sentences": [], "paragraphs": 0 },
     { "name": "alleen leestekens", "text": "– • … !", "words": 0, "sentences": [], "paragraphs": 1 }
+  ],
+  "_note_length_rules": "Lengteregels in een instructie (find_length_rules / findLengthRules): per geval de gevonden regels als [limiet, eenheid, per].",
+  "length_rules": [
+    { "name": "regel van de titel", "instruction": "REGELS\n• Maximaal 5 woorden\n• Geen werkwoorden", "rules": [[5, "woorden", null]] },
+    { "name": "getal in letters", "instruction": "• Maximaal vijf woorden", "rules": [[5, "woorden", null]] },
+    { "name": "per zin en per alinea", "instruction": "- max. 15 woorden per zin\n• Niet meer dan 80 woorden per alinea", "rules": [[15, "woorden", "zin"], [80, "woorden", "alinea"]] },
+    { "name": "zinnen en alinea's", "instruction": "Hooguit drie zinnen.\n• Ten hoogste 4 alinea's", "rules": [[3, "zinnen", null], [4, "alinea's", null]] },
+    { "name": "regel met meer eromheen blijft bij het model", "instruction": "• Toelichting in maximaal twee zinnen waarom het geen voorkeur heeft\n• De titel bevat maximaal 5 woorden en geen werkwoord", "rules": [] },
+    { "name": "regels zijn geen lengte", "instruction": "• Maximaal 12 regels", "rules": [] },
+    { "name": "Windows-regeleinden", "instruction": "REGELS\r\n• Maximaal 100 woorden\r\n• Geen jargon", "rules": [[100, "woorden", null]] }
   ]
 }
