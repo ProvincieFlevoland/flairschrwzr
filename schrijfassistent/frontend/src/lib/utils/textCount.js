@@ -178,3 +178,45 @@ export function truncateWords(text, maxWords) {
     while (out.length && !isWord(out[out.length - 1])) out.pop();
     return out.join(' ');
 }
+
+// --- Length rules in an instruction (same as `find_length_rules` in backend/app/core/text_count.py) ---------------
+
+const NUMBER_WORDS = {
+    een: 1, 'één': 1, 'eén': 1, twee: 2, drie: 3, vier: 4, vijf: 5, zes: 6, zeven: 7, acht: 8, negen: 9, tien: 10,
+    elf: 11, twaalf: 12, dertien: 13, veertien: 14, vijftien: 15, twintig: 20, dertig: 30, veertig: 40, vijftig: 50,
+    honderd: 100
+};
+
+// A rule line that is only a limit: "• Maximaal 5 woorden", "- max. 15 woorden per zin", "Hooguit drie zinnen."
+// A line with more around it ("Toelichting in maximaal twee zinnen waarom ...") is left to the language model.
+const RULE_LINE =
+    /^[\s•·▪◦‣*\-–—]*(maximaal|max\.?|hooguit|ten hoogste|niet meer dan)\s+(\d+|[a-zéë]+)\s+(woorden|woord|zinnen|zin|alinea['’]?s|alinea)(?:\s+per\s+(zin|alinea))?\s*[.;:]?\s*$/i;
+
+function ruleUnit(raw) {
+    const lower = raw.toLowerCase();
+    if (lower.startsWith('woord')) return 'woorden';
+    if (lower.startsWith('zin')) return 'zinnen';
+    return "alinea's";
+}
+
+/**
+ * The length rules in `instruction` that the code can check on the whole input text.
+ * @param {string} instruction
+ * @returns {Array<{ text: string, limit: number, unit: 'woorden'|'zinnen'|"alinea's", per: null|'zin'|'alinea' }>}
+ */
+export function findLengthRules(instruction) {
+    const rules = [];
+    for (const line of String(instruction || '').split(LINE_BREAK)) {
+        const m = RULE_LINE.exec(line);
+        if (!m) continue;
+        const nRaw = m[2].toLowerCase();
+        const limit = /^\d+$/.test(nRaw) ? parseInt(nRaw, 10) : NUMBER_WORDS[nRaw];
+        if (!limit) continue;
+        const unit = ruleUnit(m[3]);
+        const per = m[4] ? m[4].toLowerCase() : null;
+        if (per === 'zin' && unit !== 'woorden') continue;
+        if (per === 'alinea' && unit === "alinea's") continue;
+        rules.push({ text: line.replace(/^[\s•·▪◦‣*\-–—]+/, '').trim(), limit, unit, per });
+    }
+    return rules;
+}

@@ -22,6 +22,8 @@
     import { activeSuggestion as activeSuggestionStore, hoveredSuggestion as hoveredSuggestionStore } from '$lib/suggestionStore.js';
     import { naturalSort } from '$lib/utils/sorting.js';
     import B1MetricsPanel from './ui/B1MetricsPanel.svelte';
+    import LengthSignalNotice from './ui/LengthSignalNotice.svelte';
+    import { lengthSignal, withLengthSignal } from '$lib/utils/lengthSignal.js';
     import { safeLinkUrl } from '$lib/utils/safeUrl.js';
     import { DD_VISIBLE_METRICS } from '$lib/utils/b1Guidelines.js';
     import { uiSettings } from '$lib/uiStore.js';
@@ -121,18 +123,19 @@
 
     $: structuurFeedbackCount = (() => {
         if (!nota?.chapterFeedbacks || !activeChapterId || !nota.chapterFeedbacks[activeChapterId]) return 0;
+        // `structuurRows` reads the signals; named here so the count follows the text
+        if (!lengthSignals) return 0;
         const parsed = parseAiResponse(nota.chapterFeedbacks[activeChapterId]);
         if (typeof parsed !== 'object' || Array.isArray(parsed) || parsed === null || parsed.FOUT) return 0;
         const plain = getActiveCellText(`block-${activeChapterId}`, content);
-        const rows = feedbackToSuggestions(
-            parsed,
-            `block-${activeChapterId}`,
-            activeChapterId,
-            'agent_structuur',
-            plain
+        const rows = structuurRows(
+            feedbackToSuggestions(parsed, `block-${activeChapterId}`, activeChapterId, 'agent_structuur', plain),
+            activeChapterId
         );
         return rows.filter((s) => !dismissedSuggestionIds.has(s.id)).length;
     })();
+    /** The badge counts the "te lang" notice too: it stays until the text keeps to the guideline. */
+    $: structuurBadgeCount = structuurFeedbackCount + (activeChapterId && lengthSignals[activeChapterId] ? 1 : 0);
 
     $: b1FeedbackCount = (() => {
         if (!nota?.chapterFeedbacksB1 || !activeChapterId || !nota.chapterFeedbacksB1[activeChapterId]) return 0;
@@ -198,6 +201,60 @@
     $: config = (db.configurations || []).find(c => c.id === (nota?.configId || 'conf-gs')) || db.configurations?.[0];
     $: templateGuidelines = naturalSort(config?.templateGuidelines || [], g => g.id);
     $: rules = config?.rules || [];
+
+    /**
+     * Plain text of every onderdeel in one pass over the nota HTML (same text as `getActiveCellText`).
+     * @param {string} htmlContent
+     * @returns {Record<string, string>}
+     */
+    function cellTextsByChapter(htmlContent) {
+        /** @type {Record<string, string>} */
+        const out = {};
+        if (!htmlContent) return out;
+        const temp = document.createElement('div');
+        setNotaHtml(temp, htmlContent); // SAFETY: see getActiveCellText
+        let chapterId = null;
+        Array.from(temp.childNodes).forEach((node) => {
+            if (node.nodeType === 1 && /** @type {Element} */ (node).classList.contains('dynamic-chapter')) {
+                chapterId = /** @type {Element} */ (node).getAttribute('data-chapter-id');
+                if (chapterId) out[chapterId] = '';
+            } else if (chapterId) {
+                if (node.nodeType === Node.TEXT_NODE) out[chapterId] += (node.textContent || '') + ' ';
+                else if (node.nodeType === Node.ELEMENT_NODE) out[chapterId] += fragmentToPlainWithBreaks(node);
+            }
+        });
+        for (const id of Object.keys(out)) {
+            out[id] = out[id]
+                .replace(/\u00a0/g, ' ')
+                .split('\n')
+                .map((l) => l.replace(/\s+/g, ' ').trim())
+                .filter((l) => l.length > 0)
+                .join('\n');
+        }
+        return out;
+    }
+
+    /**
+     * "Te lang" per onderdeel: the word count against the word guideline in its Structuur instruction, worked out in
+     * code on the current text (utils/lengthSignal.js). Only onderdelen over their guideline are in the map.
+     * @type {Record<string, { words: number, limit: number, over: number, message: string }>}
+     */
+    $: lengthSignals = (() => {
+        /** @type {Record<string, { words: number, limit: number, over: number, message: string }>} */
+        const out = {};
+        const texts = cellTextsByChapter(content);
+        for (const g of templateGuidelines) {
+            const signal = lengthSignal(texts[g.id] || '', g);
+            if (signal) out[g.id] = signal;
+        }
+        return out;
+    })();
+
+    /** Structuur rows of an onderdeel with the AI's word-limit remark replaced by the count (utils/lengthSignal.js). */
+    function structuurRows(rows, chapterId) {
+        const guideline = templateGuidelines.find((g) => g.id === chapterId);
+        return withLengthSignal(rows, guideline, lengthSignals[chapterId] || null);
+    }
 
     /** One DOM subtree to plain text with \\n after block elements (paragraphs for B1 metrics). */
     function fragmentToPlainWithBreaks(node) {
@@ -693,8 +750,8 @@
             title="Structuur feedback"
             on:click={() => selectPaneTab('overview')}>
             <i class="ph-bold ph-list-numbers"></i> Structuur
-            {#if structuurFeedbackCount > 0}
-                <span class="stats-badge" style="margin-left: 4px; background: {COLOR_STRUCTUUR}; color: var(--sa-bg-panel)">{structuurFeedbackCount}</span>
+            {#if structuurBadgeCount > 0}
+                <span class="stats-badge" style="margin-left: 4px; background: {COLOR_STRUCTUUR}; color: var(--sa-bg-panel)">{structuurBadgeCount}</span>
             {/if}
         </button>
         <button
@@ -890,6 +947,12 @@
                             {/if}
                         </div>
 
+                        {#if isActive && lengthSignals[guideline.id]}
+                            <div style="margin-top: 10px">
+                                <LengthSignalNotice signal={lengthSignals[guideline.id]} />
+                            </div>
+                        {/if}
+
                         {#if isActive && !isExpanded}
                             <div class="guideline-preview">
                                 <p class="guideline-preview-text">{guideline.doel}</p>
@@ -944,18 +1007,24 @@
                     </h3>
                 </div>
 
-                {#if nota.chapterFeedbacks && Object.keys(nota.chapterFeedbacks).length > 0}
+                {#if (nota.chapterFeedbacks && Object.keys(nota.chapterFeedbacks).length > 0) || Object.keys(lengthSignals).length > 0}
                     <div class="consolidated-feedback-section">
                         <div style="display: flex; flex-direction: column; gap: 20px">
                             {#each (activeBlockId ? templateGuidelines.filter(g => `block-${g.id}` === activeBlockId) : templateGuidelines) as guideline}
-                                {#if nota?.chapterFeedbacks && nota.chapterFeedbacks[guideline.id]}
+                                {#if (nota?.chapterFeedbacks && nota.chapterFeedbacks[guideline.id]) || lengthSignals[guideline.id]}
                                     <div class="chapter-feedback-card" style="background: var(--sa-bg-panel); border: 1px solid var(--sa-border-color); border-radius: 12px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.02)">
                                         <div style="padding: 10px 14px; background: var(--sa-bg-sidebar); border-bottom: 1px solid var(--sa-border-color); font-weight: 700; font-size: 0.8rem; color: var(--sa-structuur-text); display: flex; align-items: center; gap: 8px">
                                             <span class="idx" style="background: {COLOR_STRUCTUUR}; color: var(--sa-bg-panel); padding: 2px 6px; border-radius: 4px; font-size: 0.7rem">{guideline.id}</span>
                                             {guideline.titel}
                                         </div>
                                         <div style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
-                                            {#if parseAiResponse(nota.chapterFeedbacks[guideline.id])}
+                                            <!-- Te lang: from the count, apart from the AI's rewrite suggestion below -->
+                                            {#if lengthSignals[guideline.id]}
+                                                <LengthSignalNotice signal={lengthSignals[guideline.id]} />
+                                            {/if}
+                                            {#if !nota?.chapterFeedbacks?.[guideline.id]}
+                                                <!-- no AI feedback for this onderdeel yet -->
+                                            {:else if parseAiResponse(nota.chapterFeedbacks[guideline.id])}
                                                 {@const parsed = parseAiResponse(nota.chapterFeedbacks[guideline.id])}
                                                 {#if typeof parsed === 'object' && !Array.isArray(parsed)}
                                                     {#if parsed.FOUT}
@@ -978,13 +1047,13 @@
                                                     {:else}
                                                         {@const blockIdStruct = `block-${guideline.id}`}
                                                         {@const plainStruct = getActiveCellText(blockIdStruct, content)}
-                                                        {@const structRowsOv = filterSuggestionsByWorkflow(feedbackToSuggestions(
+                                                        {@const structRowsOv = filterSuggestionsByWorkflow(structuurRows(feedbackToSuggestions(
                                                             parsed,
                                                             blockIdStruct,
                                                             guideline.id,
                                                             'agent_structuur',
                                                             plainStruct
-                                                        ), guideline.id)}
+                                                        ), guideline.id), guideline.id)}
                                                         {#if structRowsOv.length && dismissedSuggestionIds.has(structRowsOv[0].id)}
                                                             {@const structId = structRowsOv[0].id}
                                                             {@const structWasAccepted = structId in acceptedSuggestions}
@@ -1083,9 +1152,10 @@
                                                                             </div>
 
                                                                                 <!-- Argumentatie / Feedback items integrated -->
-                                                                            {#if structRowsOv[0].ruleDetails && structRowsOv[0].ruleDetails.length > 0}
+                                                                            <!-- the "te lang" detail is shown above the row, from the count -->
+                                                                            {#if (structRowsOv[0].ruleDetails || []).some((d) => !d.fromCount)}
                                                                                 <div style="margin-top: 12px; display: flex; flex-direction: column; gap: 8px;">
-                                                                                    {#each structRowsOv[0].ruleDetails as detail}
+                                                                                    {#each structRowsOv[0].ruleDetails.filter((d) => !d.fromCount) as detail}
                                                                                         <div style="padding: 8px; background: var(--sa-color-yellow-bg); border-radius: 6px; border-left: 3px solid var(--sa-color-yellow);">
                                                                                             <div style="font-size: 0.7rem; font-weight: 700; color: var(--sa-warn-text); margin-bottom: 2px;">
                                                                                                 {detail.key}

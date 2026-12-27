@@ -34,7 +34,9 @@ from app.core.text_count import (
 )
 
 SCHRIJFASSISTENT = Path(__file__).resolve().parents[2]
-CASES = json.loads((SCHRIJFASSISTENT / "dev/fixtures/text-count-cases.json").read_text(encoding="utf-8"))["cases"]
+_SHARED = json.loads((SCHRIJFASSISTENT / "dev/fixtures/text-count-cases.json").read_text(encoding="utf-8"))
+CASES = _SHARED["cases"]
+LENGTH_RULE_CASES = _SHARED["length_rules"]
 GS_NOTA = json.loads((SCHRIJFASSISTENT / "dev/fixtures/config/GS-nota-v5.upload.json").read_text(encoding="utf-8"))
 
 
@@ -52,6 +54,13 @@ class SharedCasesTests(unittest.TestCase):
                 self.assertEqual([s.words for s in counted.sentences], case["sentences"])
                 self.assertEqual(len(counted.paragraphs), case["paragraphs"])
                 self.assertEqual(count_words(case["text"]), case["words"])
+
+    def test_shared_length_rules(self):
+        # The frontend finds the same rules for its "te lang" notice (frontend/src/lib/utils/lengthSignal.js).
+        for case in LENGTH_RULE_CASES:
+            with self.subTest(case["name"]):
+                found = [[r.limit, r.unit, r.per] for r in find_length_rules(case["instruction"])]
+                self.assertEqual(found, case["rules"])
 
 
 class CountTests(unittest.TestCase):
